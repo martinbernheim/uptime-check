@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Revisa cada URL de la variable MONITOR_URLS (secreto del repo, una por linea: tipo|url) y avisa por Telegram cuando algo cae o se recupera.
+# Revisa cada URL de la variable MONITOR_URLS (secreto del repo, una por linea: tipo|url)
+# y avisa por Telegram cuando algo cae o se recupera.
 # Variables: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (secretos del repo). TEST=1 manda un mensaje de prueba.
 set -uo pipefail
 STATE=estado.json
@@ -10,12 +11,18 @@ body=$(mktemp)
 
 enviar() {
   if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
-    echo "Faltan los secretos de Telegram: no se envia el aviso." >&2; return 0
+    echo "Faltan los secretos de Telegram: no se envia el aviso." >&2; return 1
   fi
-  c=$(curl -s -m 20 -o "$body" -w '%{http_code}' "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-    --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=$1" \
-    --data-urlencode "disable_web_page_preview=true")
-  echo "Telegram respondio: ${c:-sin respuesta} $(jq -r '.description // empty' "$body" 2>/dev/null)"
+  local intento c
+  for intento in 1 2 3; do
+    c=$(curl -s -m 20 -o "$body" -w '%{http_code}' "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+      --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=$1" \
+      --data-urlencode "disable_web_page_preview=true")
+    echo "Telegram respondio: ${c:-000} (intento $intento) $(jq -r '.description // empty' "$body" 2>/dev/null)"
+    [ "$c" = "200" ] && return 0
+    sleep 4
+  done
+  return 1
 }
 
 if [ "${TEST:-0}" = "1" ]; then enviar "Prueba: el monitoreo de Infinico esta activo."; fi
@@ -54,6 +61,13 @@ while IFS='|' read -r tipo url; do
   new=$(jq --arg u "$k" --argjson f "$f" --argjson a "$a" '.[$u]={f:$f,a:$a}' <<<"$new")
 done < <(printf "%s\n" "${MONITOR_URLS:-}")
 
-echo "$new" | jq -S . > "$STATE"
-if [ "${#msgs[@]}" -gt 0 ]; then enviar "$(printf '%s\n' "${msgs[@]}")"; fi
+if [ "${#msgs[@]}" -gt 0 ]; then
+  if enviar "$(printf '%s\n' "${msgs[@]}")"; then
+    echo "$new" | jq -S . > "$STATE"
+  else
+    echo "No se pudo avisar: se conserva el estado anterior para reintentar en la proxima corrida." >&2
+  fi
+else
+  echo "$new" | jq -S . > "$STATE"
+fi
 exit 0
