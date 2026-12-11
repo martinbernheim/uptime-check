@@ -12,9 +12,10 @@ enviar() {
   if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
     echo "Faltan los secretos de Telegram: no se envia el aviso." >&2; return 0
   fi
-  curl -s -m 20 -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+  c=$(curl -s -m 20 -o /dev/null -w '%{http_code}' "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
     --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=$1" \
-    --data-urlencode "disable_web_page_preview=true" || echo "No se pudo enviar a Telegram" >&2
+    --data-urlencode "disable_web_page_preview=true")
+  echo "Telegram respondio: ${c:-sin respuesta}"
 }
 
 if [ "${TEST:-0}" = "1" ]; then enviar "Prueba: el monitoreo de Infinico esta activo."; fi
