@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Revisa cada URL de la variable MONITOR_URLS (secreto del repo, una por linea: tipo|url) y avisa por Telegram cuando algo cae o se recupera.
+# Variables: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (secretos del repo). TEST=1 manda un mensaje de prueba.
+set -uo pipefail
+STATE=estado.json
+[ -s "$STATE" ] || echo '{}' > "$STATE"
+new='{}'
+msgs=()
+body=$(mktemp)
+
+enviar() {
+  if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+    echo "Faltan los secretos de Telegram: no se envia el aviso." >&2; return 0
+  fi
+  curl -s -m 20 -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+    --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=$1" \
+    --data-urlencode "disable_web_page_preview=true" || echo "No se pudo enviar a Telegram" >&2
+}
+
+if [ "${TEST:-0}" = "1" ]; then enviar "Prueba: el monitoreo de Infinico esta activo."; fi
+
+while IFS='|' read -r tipo url; do
+  [[ -z "${tipo// }" || "$tipo" == \#* ]] && continue
+  ok=0; detalle=""
+  for intento in 1 2 3; do
+    code=$(curl -s -L -o "$body" -w '%{http_code}' --max-time 20 "$url" 2>/dev/null); code=${code:-000}
+    if [ "$tipo" = "estado" ]; then
+      if grep -q 'ESTADO: OK' "$body"; then
+        ts=$(grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z' "$body" | head -1)
+        edad=$(( ( $(date -u +%s) - $(date -u -d "$ts" +%s 2>/dev/null || echo 0) ) / 60 ))
+        if [ "$edad" -gt 40 ] || [ "$edad" -lt 0 ]; then detalle="el chequeo del servidor no se actualiza hace ${edad} min"; else ok=1; fi
+      elif grep -q 'ESTADO: PROBLEMA' "$body"; then detalle="el servidor reporta PROBLEMA (disco, contenedor o respaldo)"
+      else detalle="sin estado valido (codigo $code)"; fi
+    else
+      if [ "$code" -ge 200 ] && [ "$code" -lt 400 ]; then ok=1; else detalle="codigo $code"; fi
+    fi
+    [ "$ok" = 1 ] && break
+    sleep 5
+  done
+
+  k=$(printf "%s" "$url" | sha1sum | cut -c1-10)
+  prev_f=$(jq -r --arg u "$k" '.[$u].f // 0' "$STATE")
+  prev_a=$(jq -r --arg u "$k" '.[$u].a // false' "$STATE")
+  if [ "$ok" = 1 ]; then
+    [ "$prev_a" = "true" ] && msgs+=("RECUPERADO: $url")
+    f=0; a=false
+  else
+    f=$((prev_f + 1)); a=$prev_a
+    if [ "$f" -ge 2 ] && [ "$a" = "false" ]; then msgs+=("CAIDO: $url ($detalle)"); a=true
+    elif [ "$a" = "true" ] && [ $((f % 72)) -eq 0 ]; then msgs+=("SIGUE CAIDO: $url ($detalle)"); fi
+  fi
+  n=$((${n:-0}+1)); echo "$([ "$ok" = 1 ] && echo OK || echo FALLA) sitio $n"
+  new=$(jq --arg u "$k" --argjson f "$f" --argjson a "$a" '.[$u]={f:$f,a:$a}' <<<"$new")
+done < <(printf "%s\n" "${MONITOR_URLS:-}")
+
+echo "$new" | jq -S . > "$STATE"
+if [ "${#msgs[@]}" -gt 0 ]; then enviar "$(printf '%s\n' "${msgs[@]}")"; fi
+exit 0
