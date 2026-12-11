@@ -25,7 +25,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MONITOR_URLS: ${{ secrets.MONITOR_URLS }}
           TEST: ${{ inputs.prueba && '1' || '0' }}
-        run: ./check.sh
+        run: bash check.sh
       - name: Guardar estado (y mantener activo el repo)
         run: |
           git config user.name "monitor"
