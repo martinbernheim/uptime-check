@@ -37,7 +37,11 @@ while IFS='|' read -r tipo url; do
         ts=$(grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z' "$body" | head -1)
         edad=$(( ( $(date -u +%s) - $(date -u -d "$ts" +%s 2>/dev/null || echo 0) ) / 60 ))
         if [ "$edad" -gt 40 ] || [ "$edad" -lt 0 ]; then detalle="el chequeo del servidor no se actualiza hace ${edad} min"; else ok=1; fi
-      elif grep -q 'ESTADO: PROBLEMA' "$body"; then detalle="el servidor reporta PROBLEMA (disco, contenedor o respaldo)"
+      elif grep -q 'ESTADO: PROBLEMA' "$body"; then
+        # Categorias que el servidor agrega despues de la fecha (disco, contenedores, respaldos, publicacion).
+        cats=$(sed -nE 's/^.*ESTADO: PROBLEMA [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z[[:space:]]*([a-z,]*).*$/\1/p' "$body" | head -1)
+        detalle="el servidor reporta PROBLEMA${cats:+ [$cats]}"
+        case ",$cats," in *,publicacion,*) detalle="$detalle; un sitio web NO se publico (quedo la version anterior)";; esac
       else detalle="sin estado valido (codigo $code)"; fi
     else
       if [ "$code" -ge 200 ] && [ "$code" -lt 400 ]; then ok=1; else detalle="codigo $code"; fi
